@@ -143,43 +143,54 @@ export class PanZoomComponent {
     }
 
     public setScale(scale: number): void {
-        const clampedScale = dfClamp(
-            scale,
-            this.panZoomOptions.minZoom,
-            this.panZoomOptions.maxZoom,
-        );
+        const viewportW = this.el.nativeElement.offsetWidth;
+        const viewportH = this.el.nativeElement.offsetHeight;
 
-        this.setZoom(clampedScale);
+        this.manualZoomAnimation$.next(true);
+        this.aplicarZoom(scale, { clientX: viewportW / 2, clientY: viewportH / 2 });
+
+        timer(this.zoomAnimationDuration)
+            .pipe(take(1))
+            .subscribe(() => this.manualZoomAnimation$.next(false));
     }
 
     public zoomIn(): void {
-        const {zoomStep, maxZoom} = this.panZoomOptions;
-        const zoom = this.panZoomService.panzoomModel.zoom + zoomStep;
+        const { zoomStep, maxZoom } = this.panZoomOptions;
+        // const viewportW = this.el.nativeElement.offsetWidth;
+        // const viewportH = this.el.nativeElement.offsetHeight;
 
-        this.setZoom(zoom <= maxZoom ? zoom : maxZoom);
+        const next = Math.min(this.zoom$.value + zoomStep, maxZoom);
+        this.setScale(next);
     }
 
     public zoomOut(): void {
-        const {zoomStep, minZoom} = this.panZoomOptions;
-        const zoom = this.panZoomService.panzoomModel.zoom - zoomStep;
+        const { zoomStep, minZoom } = this.panZoomOptions;
+        // const viewportW = this.el.nativeElement.offsetWidth;
+        // const viewportH = this.el.nativeElement.offsetHeight;
 
-        this.setZoom(zoom >= minZoom ? zoom : minZoom);
+        const next = Math.max(this.zoom$.value - zoomStep, minZoom);
+        this.setScale(next);
     }
 
-    protected onPan({distance, stage}: DfDragDrop): void {
-        if (this.panZoomService.panzoomDisabled) {
-            return;
-        }
+
+    protected onPan({ distance, stage }: DfDragDrop): void {
+        if (this.panZoomService.panzoomDisabled) return;
 
         this.dragStage$.next(stage);
 
+        const alvoX = this.coordinates$.value.x + distance.deltaX;
+        const alvoY = this.coordinates$.value.y + distance.deltaY;
+        // const snapNoFim = stage === DfDragDropStage.End;
+
         this.coordinates$.next(
-            this.getGuardedCoordinates(
-                this.coordinates$.value.x + distance.deltaX,
-                this.coordinates$.value.y + distance.deltaY,
-            ),
+            this.getGuardedCoordinates(alvoX, alvoY, false)
         );
+
+        // 👇 no pan NÃO centraliza
+        // this.coordinates$.next(this.getGuardedCoordinates(alvoX, alvoY, false));
     }
+
+
 
     protected onZoom({clientX, clientY, delta}: DfZoom): void {
         const {x: offsetX, y: offsetY} = this.drawFlowRootElement.getBoundingClientRect();
@@ -187,41 +198,44 @@ export class PanZoomComponent {
         this.processZoom(clientX - offsetX, clientY - offsetY, delta);
     }
 
-    private setZoom(zoom: number): void {
-        this.manualZoomAnimation$.next(true);
-        this.zoom$.next(zoom);
-        const {x, y} = this.coordinates$.value;
+    private aplicarZoom(newScale: number, anchor: { clientX: number; clientY: number }): void {
+        const oldScale = this.zoom$.value;
+        const { minZoom, maxZoom } = this.panZoomOptions;
+        const scale = dfClamp(newScale, minZoom, maxZoom);
 
-        this.coordinates$.next(this.getGuardedCoordinates(x, y));
-        timer(this.zoomAnimationDuration)
-            .pipe(take(1))
-            .subscribe(() => this.manualZoomAnimation$.next(false));
+        const center = this.getScaleCenter(anchor, this.coordinates$.value, oldScale);
+
+        const moveX = center.x * oldScale - center.x * scale;
+        const moveY = center.y * oldScale - center.y * scale;
+
+        const alvoX = this.coordinates$.value.x + moveX;
+        const alvoY = this.coordinates$.value.y + moveY;
+
+        this.zoom$.next(scale);
+        this.coordinates$.next(this.getGuardedCoordinates(alvoX, alvoY, true));
+
     }
+
 
     private processZoom(clientX: number, clientY: number, delta: number): void {
         const oldScale = this.zoom$.value;
-        const {minZoom, maxZoom} = this.panZoomOptions;
-        const newScale = dfClamp(oldScale + delta, minZoom, maxZoom);
-
-        const center = this.getScaleCenter(
-            {clientX, clientY},
-            this.coordinates$.value,
-            this.zoom$.value,
-        );
-
-        const moveX = center.x * oldScale - center.x * newScale;
-        const moveY = center.y * oldScale - center.y * newScale;
-
-        this.zoom$.next(newScale);
-        this.coordinates$.next(
-            this.getGuardedCoordinates(
-                this.coordinates$.value.x + moveX,
-                this.coordinates$.value.y + moveY,
-            ),
-        );
+        const newScale = oldScale + delta;
+        this.aplicarZoom(newScale, { clientX, clientY });
     }
 
-    private getGuardedCoordinates(x: number, y: number): DfPoint {
+
+    // private debugPan = true;
+    // private ultimoLog?: {
+    //     zoom: number;
+    //     viewportW: number;
+    //     viewportH: number;
+    //     minX: number; maxX: number;
+    //     minY: number; maxY: number;
+    //     worldW: number; worldH: number;
+    //     bounds: string;
+    // };
+
+    private getGuardedCoordinates(x: number, y: number, centralizarQuandoCouber = false): DfPoint {
         const bounds = this.panZoomService.documentBounds;
         const zoom = this.zoom$.value;
 
@@ -238,30 +252,85 @@ export class PanZoomComponent {
         const deslocX = -this.panZoomService.panzoomModel.offsetX;
         const deslocY = -this.panZoomService.panzoomModel.offsetY;
 
-        const xAlinharEsquerda = padding - centroViewportX - deslocX - bounds.minX * zoom;
-        const xAlinharDireita = (viewportW - padding) - centroViewportX - deslocX - bounds.maxX * zoom;
-        const minX = Math.min(xAlinharEsquerda, xAlinharDireita);
-        const maxX = Math.max(xAlinharEsquerda, xAlinharDireita);
+        const xLeft = padding - centroViewportX - deslocX - bounds.minX * zoom;
+        const xRight = (viewportW - padding) - centroViewportX - deslocX - bounds.maxX * zoom;
+        let minX = Math.min(xLeft, xRight);
+        let maxX = Math.max(xLeft, xRight);
 
-        const yAlinharTopo = padding - centroViewportY - deslocY - bounds.minY * zoom;
-        const yAlinharFundo = (viewportH - padding) - centroViewportY - deslocY - bounds.maxY * zoom;
-        const minY = Math.min(yAlinharTopo, yAlinharFundo);
-        const maxY = Math.max(yAlinharTopo, yAlinharFundo);
+        const yTop = padding - centroViewportY - deslocY - bounds.minY * zoom;
+        const yBottom = (viewportH - padding) - centroViewportY - deslocY - bounds.maxY * zoom;
+        let minY = Math.min(yTop, yBottom);
+        let maxY = Math.max(yTop, yBottom);
 
-        const xFinal = dfClamp(x, minX, maxX);
-        const yFinal = dfClamp(y, minY, maxY);
+        const worldW = (bounds.maxX - bounds.minX) * zoom;
+        const worldH = (bounds.maxY - bounds.minY) * zoom;
 
-        console.groupCollapsed('[PAN LIMITES]');
+        const cabeX = worldW + padding * 2 <= viewportW;
+        const cabeY = worldH + padding * 2 <= viewportH;
+
+        if (cabeX && !centralizarQuandoCouber) {
+            const freeX = viewportW - worldW;
+            const halfFreeX = freeX / 2;
+
+            minX = -halfFreeX;
+            maxX = halfFreeX;
+        }
+
+        if (cabeY && !centralizarQuandoCouber) {
+            const freeY = viewportH - worldH;
+            const halfFreeY = freeY / 2;
+
+            minY = -halfFreeY;
+            maxY = halfFreeY;
+        }
+
+
+        const xCentro = (minX + maxX) / 2;
+        const yCentro = (minY + maxY) / 2;
+
+        const travarX = cabeX && centralizarQuandoCouber;
+        const travarY = cabeY && centralizarQuandoCouber;
+
+        const xClamp = dfClamp(x, minX, maxX);
+        const yClamp = dfClamp(y, minY, maxY);
+
+        const xFinal = travarX ? xCentro : xClamp;
+        const yFinal = travarY ? yCentro : yClamp;
+
+        const leftTela = centroViewportX + xFinal + deslocX + bounds.minX * zoom;
+        const rightTela = centroViewportX + xFinal + deslocX + bounds.maxX * zoom;
+        const topTela = centroViewportY + yFinal + deslocY + bounds.minY * zoom;
+        const bottomTela = centroViewportY + yFinal + deslocY + bounds.maxY * zoom;
+
+        console.groupCollapsed('[PAN CHECK]');
         console.log('zoom', zoom);
         console.log('viewport', { viewportW, viewportH });
         console.log('bounds', bounds);
-        console.log('limitesPan', { x: { minX, maxX }, y: { minY, maxY } });
+        console.log('worldPx', { worldW, worldH });
+        console.log('cabe', { cabeX, cabeY }, 'centralizarQuandoCouber', centralizarQuandoCouber);
+        console.log('limites', { x: { minX, maxX }, y: { minY, maxY } });
         console.log('entrada', { x, y });
+        console.log('clamp', { x: xClamp, y: yClamp });
         console.log('saida', { x: xFinal, y: yFinal });
+        console.log('tela', {
+            leftTela,
+            rightTela,
+            topTela,
+            bottomTela,
+            esperado: {
+                leftMin: padding,
+                rightMax: viewportW - padding,
+                topMin: padding,
+                bottomMax: viewportH - padding,
+            },
+        });
         console.groupEnd();
 
         return { x: xFinal, y: yFinal };
     }
+
+
+
 
 
 

@@ -17,7 +17,7 @@ export interface DfPanZoomOptions {
 export const DF_PAN_ZOOM_DEFAULT_OPTIONS: DfPanZoomOptions = {
     panSize: 20000,
     topPosition: null,
-    padding:40,
+    padding:0,
     leftPosition: null,
     minZoom: 0.25,
     maxZoom: 3,

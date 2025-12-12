@@ -95,33 +95,66 @@ export class SceneComponent implements ControlValueAccessor, OnInit {
         this.store.updateDataModel(this.model);
         this.connectionsService.addConnections(this.model.connections);
 
-        this.cdr.markForCheck();
         this.atualizarDocumentBounds();
+        this.cdr.markForCheck();
 
     }
     panZoomService = inject(PanZoomService);
     private atualizarDocumentBounds(): void {
-        const nos = this.model?.nodes ?? [];
+        const nos = (this.model?.nodes ?? []) as any[];
+
         if (!nos.length) {
-            this.panZoomService.documentBounds = {
-                minX: 0, maxX: 0, minY: 0, maxY: 0
-            };
+            this.panZoomService.documentBounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+            console.log('[BOUNDS] vazio');
             return;
         }
 
-        const largura = 178;
-        const altura = 56;
+        const larguraPadrao = 178;
+        const alturaPadrao = 56;
 
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
 
-        for (const no of nos as any) {
-            minX = Math.min(minX, no.position.x);
-            minY = Math.min(minY, no.position.y);
-            maxX = Math.max(maxX, no.position.x + largura);
-            maxY = Math.max(maxY, no.position.y + altura);
+        let noMinX: any = null;
+        let noMinY: any = null;
+        let noMaxX: any = null;
+        let noMaxY: any = null;
+
+        for (const no of nos) {
+            const px = Number(no?.position?.x ?? no?.x ?? 0);
+            const py = Number(no?.position?.y ?? no?.y ?? 0);
+
+            const w = Number(no?.width ?? larguraPadrao);
+            const h = Number(no?.height ?? alturaPadrao);
+
+            const x2 = px + w;
+            const y2 = py + h;
+
+            if (px < minX) { minX = px; noMinX = { id: no?.id, px, py, w, h }; }
+            if (py < minY) { minY = py; noMinY = { id: no?.id, px, py, w, h }; }
+            if (x2 > maxX) { maxX = x2; noMaxX = { id: no?.id, px, py, w, h, x2 }; }
+            if (y2 > maxY) { maxY = y2; noMaxY = { id: no?.id, px, py, w, h, y2 }; }
         }
 
-        this.panZoomService.documentBounds = { minX, minY, maxX, maxY };
+        if (!Number.isFinite(minX) || !Number.isFinite(minY) || !Number.isFinite(maxX) || !Number.isFinite(maxY)) {
+            this.panZoomService.documentBounds = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+            console.warn('[BOUNDS] inválido, reset', { minX, minY, maxX, maxY });
+            return;
+        }
+
+        const bounds = { minX, minY, maxX, maxY };
+        this.panZoomService.documentBounds = bounds;
+
+        console.groupCollapsed('[BOUNDS] atualizado');
+        console.log('bounds', bounds);
+        console.log('qtd nós', nos.length);
+        console.log('minX', noMinX);
+        console.log('maxX', noMaxX);
+        console.log('minY', noMinY);
+        console.log('maxY', noMaxY);
+        console.groupEnd();
     }
 
 
@@ -178,14 +211,14 @@ export class SceneComponent implements ControlValueAccessor, OnInit {
             ...this.model,
             nodes: this.model.nodes.map((n) => (n.id === updated.id ? updated : n)),
         };
-        this.atualizarDocumentBounds();
         const event: DfEvent<DfDataNode> = {
             target: updated,
             model: this.model,
         };
-
+        
         this.store.emitNodeMoved(event);
         this.nodeMoved.emit(event);
+        this.atualizarDocumentBounds();
     }
 
     protected onNodeDeleted(id: string): void {
